@@ -1,14 +1,11 @@
-@file:OptIn(ExperimentalWasmDsl::class)
-
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.composeMultiplatform)
-    alias(libs.plugins.androidKotlinMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.bcv)
     id("module.publication")
 }
@@ -37,31 +34,6 @@ kotlin {
         }
     }
 
-    jvm("desktop") {
-        @OptIn(ExperimentalKotlinGradlePluginApi::class)
-        compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
-        }
-    }
-
-    js {
-        browser {
-            testTask {
-                enabled = false
-            }
-        }
-        binaries.executable()
-    }
-
-    wasmJs {
-        browser {
-            testTask {
-                enabled = true
-            }
-        }
-        binaries.executable()
-    }
-
     iosArm64()
     iosSimulatorArm64()
 
@@ -84,10 +56,6 @@ kotlin {
         implementation(libs.compose.ui.test)
     }
 
-    sourceSets.named("desktopTest").dependencies {
-        implementation(libs.compose.ui.test.junit4)
-        implementation(compose.desktop.currentOs)
-    }
 }
 
 apiValidation {
