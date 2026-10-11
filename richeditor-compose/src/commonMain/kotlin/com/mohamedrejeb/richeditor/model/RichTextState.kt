@@ -186,6 +186,31 @@ public class RichTextState internal constructor(
         }
 
     /**
+     * What the last text field change removed, when it deleted exactly the selection: the text
+     * field cuts that way and writes the clipboard after the model has dropped the content.
+     *
+     * Reassigned by every change that reaches [onTextFieldValueChange] and consumed by
+     * [takeClipboardContent]. Programmatic edits (setHtml, the selection setter, undo/redo) and
+     * changes the editor rejects before that call do not reset it, so it can outlive the edit it
+     * describes; the text field writes the clipboard right after a cut, with none of those in
+     * between.
+     */
+    internal var pendingCutContent: RichTextState? = null
+
+    /**
+     * The content a clipboard write should carry: what a cut just removed, otherwise the
+     * [copySelection]. Null when there is neither.
+     */
+    internal fun takeClipboardContent(): RichTextState? {
+        val cutContent = pendingCutContent
+        pendingCutContent = null
+        if (cutContent != null && selection.collapsed) return cutContent
+
+        val range = copySelection ?: return null
+        return extractRangeState(range)
+    }
+
+    /**
      * Whether the text field is currently focused.
      * Updated by [BasicRichTextEditor] via [onFocusChanged].
      */
@@ -2067,6 +2092,14 @@ public class RichTextState internal constructor(
     }
 
     internal fun onTextFieldValueChange(newTextFieldValue: TextFieldValue) {
+        // Captured before any mutation, while the model still holds the selected content.
+        // The snapshot only feeds the clipboard, so failing to extract it from an inconsistent
+        // tree must not take the edit down with it: it degrades to no snapshot. Upstream 02be3ea
+        // leaves this call unguarded; the guard is a deliberate difference.
+        pendingCutContent = runCatching {
+            extractDeletedSelection(textFieldValue, newTextFieldValue)
+        }.getOrNull()
+
         // Classify the change for history before any mutation happens.
         // With rich clipboard disabled, stashed HTML is ignored and the pasted text flows
         // through the normal insertion path, inheriting styles at the caret like typed text.
@@ -2099,6 +2132,21 @@ public class RichTextState internal constructor(
                 lastImeEditMs = currentMonotonicMs()
             }
         }
+    }
+
+    /**
+     * The selected content, when the change from [old] to [new] deletes exactly the selection
+     * and nothing else. Must run before the edit is applied, while the model still holds that
+     * content.
+     */
+    private fun extractDeletedSelection(old: TextFieldValue, new: TextFieldValue): RichTextState? {
+        val selection = old.selection
+        if (selection.collapsed || !new.selection.collapsed) return null
+        if (new.text.length != old.text.length - selection.length) return null
+        if (!new.text.regionMatches(0, old.text, 0, selection.min)) return null
+        if (!new.text.regionMatches(selection.min, old.text, selection.max, old.text.length - selection.max)) return null
+
+        return extractRangeState(selection)
     }
 
     /**
