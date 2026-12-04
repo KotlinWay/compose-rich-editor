@@ -63,15 +63,9 @@ internal fun AnnotatedString.Builder.appendRichSpan(
             onStyledRichSpan = onStyledRichSpan,
         )
 
-        if (
-            previousRichSpan != null &&
-            previousRichSpan.spanStyle == richSpan.spanStyle &&
-            previousRichSpan.richSpanStyle == richSpan.richSpanStyle &&
-            previousRichSpan.children.isEmpty() &&
-            richSpan.children.isEmpty()
-        ) {
-            previousRichSpan.text += richSpan.text
-            previousRichSpan.textRange = TextRange(previousRichSpan.textRange.min, richSpan.textRange.max)
+        val previous = previousRichSpan
+        if (previous != null && canMergeRichSpans(previous, richSpan)) {
+            mergeRichSpanInto(previous, richSpan)
             toRemoveRichSpanIndices.add(i)
         } else {
             previousRichSpan = richSpan
@@ -82,6 +76,59 @@ internal fun AnnotatedString.Builder.appendRichSpan(
         richSpanList.removeAt(i)
     }
 
+    collapseSingleChildRichSpan(parent, richSpanList)
+
+    return index
+}
+
+/**
+ * Applies the span tree simplification of [appendRichSpan] without building an annotated
+ * string: children first, then merging equal sibling leaves, then collapsing a [parent]
+ * left with a single child. Lets batch edits keep the tree in the same shape as a
+ * rebuild after every step would.
+ */
+internal fun simplifyRichSpanList(
+    parent: RichSpan?,
+    richSpanList: MutableList<RichSpan>,
+) {
+    var previousRichSpan = parent
+    val toRemoveRichSpanIndices = mutableListOf<Int>()
+
+    richSpanList.fastForEachIndexed { i, richSpan ->
+        simplifyRichSpanList(parent = richSpan, richSpanList = richSpan.children)
+
+        val previous = previousRichSpan
+        if (previous != null && canMergeRichSpans(previous, richSpan)) {
+            mergeRichSpanInto(previous, richSpan)
+            toRemoveRichSpanIndices.add(i)
+        } else {
+            previousRichSpan = richSpan
+        }
+    }
+
+    toRemoveRichSpanIndices.reversed().forEach { i ->
+        richSpanList.removeAt(i)
+    }
+
+    collapseSingleChildRichSpan(parent, richSpanList)
+}
+
+private fun canMergeRichSpans(previous: RichSpan, next: RichSpan): Boolean =
+    previous.spanStyle == next.spanStyle &&
+        previous.richSpanStyle == next.richSpanStyle &&
+        previous.children.isEmpty() &&
+        next.children.isEmpty()
+
+private fun mergeRichSpanInto(previous: RichSpan, next: RichSpan) {
+    previous.text += next.text
+    previous.textRange = TextRange(previous.textRange.min, next.textRange.max)
+}
+
+@OptIn(ExperimentalRichTextApi::class)
+private fun collapseSingleChildRichSpan(
+    parent: RichSpan?,
+    richSpanList: MutableList<RichSpan>,
+) {
     if (
         parent != null &&
         parent.text.isEmpty() &&
@@ -103,8 +150,6 @@ internal fun AnnotatedString.Builder.appendRichSpan(
         parent.children.clear()
         parent.children.addAll(firstChild.children)
     }
-
-    return index
 }
 
 

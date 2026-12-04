@@ -952,6 +952,50 @@ public class RichTextState internal constructor(
     }
 
     /**
+     * Add many [SpanStyle]s, each to its own [TextRange], in one pass.
+     *
+     * The result renders the same as calling [addSpanStyle] with a range for every pair in
+     * order, but the annotated string is rebuilt once at the end and the whole batch is one
+     * undo step. Between ranges the span tree is only simplified the way a rebuild would
+     * (the list marker style depends on the tree shape), without building text or taking
+     * history snapshots. Collapsed ranges cover no characters and are skipped. Use it for
+     * programmatic highlighting of many ranges (links, search hits), where per-range calls
+     * rebuild the whole annotated string each time.
+     *
+     * @param spanStyles pairs of the span style and the text range it is applied to.
+     */
+    public fun addSpanStyles(spanStyles: List<Pair<SpanStyle, TextRange>>): Unit = recordHistory(
+        trigger = CommitTrigger.Formatting,
+        enabled = spanStyles.any { !it.second.collapsed },
+    ) {
+        if (spanStyles.none { !it.second.collapsed }) return@recordHistory
+
+        val oldToRemoveSpanStyle = toRemoveSpanStyle
+        val oldToAddSpanStyle = toAddSpanStyle
+
+        toRemoveSpanStyle = SpanStyle()
+        var applied = false
+        spanStyles.fastForEach { (spanStyle, textRange) ->
+            if (textRange.collapsed) return@fastForEach
+            // The rebuild after a range simplifies the tree; do it here for every range
+            // but the last one, which the single rebuild below covers.
+            if (applied) {
+                richParagraphList.fastForEach { paragraph ->
+                    simplifyRichSpanList(parent = null, richSpanList = paragraph.children)
+                }
+            }
+            toAddSpanStyle = spanStyle
+            applyRichSpanStyleToTextRangeTree(textRange)
+            applied = true
+        }
+
+        toRemoveSpanStyle = oldToRemoveSpanStyle
+        toAddSpanStyle = oldToAddSpanStyle
+
+        updateTextFieldValue(textFieldValue)
+    }
+
+    /**
      * Remove an existing [SpanStyle] from the [currentSpanStyle]
      *
      * Example: You can remove Bold FontWeight by passing:
@@ -3739,6 +3783,20 @@ public class RichTextState internal constructor(
     private fun applyRichSpanStyleToTextRange(
         textRange: TextRange
     ) {
+        applyRichSpanStyleToTextRangeTree(textRange)
+        updateTextFieldValue(textFieldValue)
+    }
+
+    /**
+     * Applies [toAddSpanStyle] and [toRemoveSpanStyle] to the span tree in a given [TextRange]
+     * without rebuilding the annotated string. Span ranges are re-derived from the tree on
+     * each lookup, so several calls can run back to back before one [updateTextFieldValue].
+     *
+     * @param textRange The [TextRange] to apply the styles to.
+     */
+    private fun applyRichSpanStyleToTextRangeTree(
+        textRange: TextRange
+    ) {
         // Get the rich span list of the selected text
         val selectedRichSpanList = getRichSpanListByTextRange(textRange)
 
@@ -3783,8 +3841,6 @@ public class RichTextState internal constructor(
                 newSpanStyle = newSpanStyle,
             )
         }
-
-        updateTextFieldValue(textFieldValue)
     }
 
     /**
