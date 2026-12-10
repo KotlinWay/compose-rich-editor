@@ -1853,10 +1853,14 @@ public class RichTextState internal constructor(
             break
         }
 
+        // Continuing the count past bullets on the same level still opens a new run.
+        val startFrom = if (opensOrderedRun(index, listLevel)) orderedListNumber else 1
+
         val newType = OrderedList(
             number = orderedListNumber,
             config = config,
             initialLevel = listLevel,
+            startFrom = startFrom,
         )
 
         val newTextFieldValue = adjustOrderedListsNumbers(
@@ -1867,6 +1871,7 @@ public class RichTextState internal constructor(
                 newType = newType,
                 textFieldValue = textFieldValue,
             ),
+            startFrom = startFrom,
         )
 
         updateTextFieldValue(
@@ -3465,13 +3470,38 @@ public class RichTextState internal constructor(
             val dotIndex = richSpan.text.indexOf('.')
             if (dotIndex != -1) {
                 val number = richSpan.text.substring(0, dotIndex).toIntOrNull() ?: 1
+                val opensRun = opensOrderedRun(
+                    paragraphIndex = richParagraphList.indexOf(richSpan.paragraph),
+                    level = 1,
+                )
                 richSpan.paragraph.type = OrderedList(
                     number = number,
                     config = config,
+                    startFrom = if (opensRun) number else 1,
                 )
                 richSpan.text = ""
             }
         }
+    }
+
+    /**
+     * Whether an ordered item at [paragraphIndex] on [level] opens a new numbered run, by the
+     * rule of [checkOrderedListsNumbers]: deeper items are nested content and are skipped, an
+     * ordered item on the same level continues the run, while a bullet on the same level, a
+     * shallower item, a non-list paragraph or the document start begin a new one.
+     *
+     * The first item of a run is shown with its [OrderedList.startFrom], so a number given
+     * to such an item explicitly must be stored there, or the next renumbering resets it.
+     */
+    private fun opensOrderedRun(paragraphIndex: Int, level: Int): Boolean {
+        for (i in paragraphIndex - 1 downTo 0) {
+            val type = richParagraphList[i].type
+            if (type !is ConfigurableListLevel || type.level < level)
+                return true
+            if (type.level == level)
+                return type !is OrderedList
+        }
+        return true
     }
 
     /**
@@ -3480,6 +3510,7 @@ public class RichTextState internal constructor(
      * @param startParagraphIndex the start paragraph index to start checking from.
      * @param startNumber the start number to start from.
      * @param textFieldValue the text field value to update.
+     * @param startFrom the [OrderedList.startFrom] of the start paragraph.
      * @return the updated text field value.
      */
     private fun adjustOrderedListsNumbers(
@@ -3487,6 +3518,7 @@ public class RichTextState internal constructor(
         startNumber: Int,
         textFieldValue: TextFieldValue,
         initialLevelNumberMap: Map<Int, Int> = emptyMap(),
+        startFrom: Int = 1,
     ): TextFieldValue {
         var newTextFieldValue = textFieldValue
         // The map to store the list number of each list level, level -> number
@@ -3535,7 +3567,8 @@ public class RichTextState internal constructor(
                     number = currentNumber,
                     config = config,
                     startTextWidth = currentParagraphType.startTextWidth,
-                    initialLevel = currentParagraphType.level
+                    initialLevel = currentParagraphType.level,
+                    startFrom = if (i == startParagraphIndex) startFrom else 1,
                 ),
                 textFieldValue = newTextFieldValue,
             )
